@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 from modules.analyzer import analyze_logs
@@ -10,6 +9,7 @@ from modules.security_intel import (
     calculate_security_score, explain_ip, explain_file
 )
 from modules.pdf_report import build_security_pdf
+from modules.assembly_runner import run_assembly
 
 st.set_page_config(
     page_title="CyberGuard AI",
@@ -502,13 +502,44 @@ if page == "Dashboard":
 
     if verification:
         if verification["status"] == "PASSED":
-            st.success("PASSED — Python and manually entered EMU8086 outputs match.")
+            st.success(
+                "PASSED — Python and 8086 emulator outputs match."
+            )
         else:
-            st.error("FAILED — Python and EMU8086 outputs do not match.")
+            st.error(
+                "FAILED — Python and 8086 emulator outputs do not match."
+            )
 
-        st.write(verification)
+        v1, v2, v3 = st.columns(3)
+
+        with v1:
+            show_metric(
+                "PYTHON SCORE",
+                verification["expected_score"],
+                verification["expected_risk"]
+            )
+
+        with v2:
+            show_metric(
+                "8086 SCORE",
+                verification["assembly_score"],
+                verification["assembly_risk"]
+            )
+
+        with v3:
+            show_metric(
+                "FAILED ATTEMPTS",
+                verification["attempts"],
+                verification.get("engine", "8086 Emulator")
+            )
+
+        st.caption(
+            f"Verified IP: {verification['ip']}"
+        )
     else:
-        st.info("Complete the manual EMU8086 comparison in Security Scanner.")
+        st.info(
+            "Run automatic 8086 verification from the Security Scanner page."
+        )
 
 
 elif page == "Command Center":
@@ -811,73 +842,115 @@ elif page == "Security Scanner":
         panel_title("8086 Assembly Verification")
 
         st.caption(
-            "Run the assembly program in EMU8086 and manually enter its displayed result. "
-            "This app does not automatically connect to EMU8086."
+            "Select an IP and run the 16-bit 8086 emulator. "
+            "The emulator calculates the risk score automatically and compares it with Python."
         )
 
         if not results.empty:
 
             selected_ip = st.selectbox(
-                "Choose IP for assembly comparison",
-                results["IP Address"].tolist()
+                "Choose IP for assembly verification",
+                results["IP Address"].astype(str).tolist(),
+                key="assembly_selected_ip"
             )
 
             row = results[
-                results["IP Address"] == selected_ip
+                results["IP Address"].astype(str) == selected_ip
             ].iloc[0]
 
-            with st.form("assembly_verify_form"):
+            attempts = int(row["Failed Attempts"])
+            expected_score = int(row["Risk Score"])
+            expected_risk = str(row["Risk Level"])
 
-                st.write(
-                    f"Python expected score: **{int(row['Risk Score'])}**"
-                )
+            st.write(f"**Selected IP:** {selected_ip}")
+            st.write(f"**Failed attempts:** {attempts}")
+            st.write(f"**Python expected score:** {expected_score}/100")
+            st.write(f"**Python expected risk:** {expected_risk}")
 
-                st.write(
-                    f"Python expected risk: **{row['Risk Level']}**"
-                )
+            if st.button(
+                "Run Automatic 8086 Verification",
+                width="stretch",
+                key="run_automatic_assembly"
+            ):
 
-                asm_score = st.number_input(
-                    "EMU8086 score",
-                    min_value=0,
-                    max_value=100,
-                    value=0,
-                    step=1
-                )
+                try:
+                    assembly_result = run_assembly(attempts)
 
-                asm_risk = st.selectbox(
-                    "EMU8086 risk level",
-                    ["LOW", "MEDIUM", "HIGH"]
-                )
+                    assembly_score = int(assembly_result["score"])
+                    assembly_risk = str(assembly_result["risk_level"])
 
-                verify = st.form_submit_button(
-                    "Verify Assembly Output",
-                    width="stretch"
-                )
+                    passed = (
+                        assembly_score == expected_score
+                        and assembly_risk == expected_risk
+                    )
 
-            if verify:
+                    st.session_state.assembly_verification = {
+                        "status": "PASSED" if passed else "FAILED",
+                        "ip": selected_ip,
+                        "attempts": attempts,
+                        "expected_score": expected_score,
+                        "assembly_score": assembly_score,
+                        "expected_risk": expected_risk,
+                        "assembly_risk": assembly_risk,
+                        "engine": assembly_result.get(
+                            "engine",
+                            "8086 Emulator"
+                        )
+                    }
 
-                passed = (
-                    int(asm_score) == int(row["Risk Score"])
-                    and asm_risk == row["Risk Level"]
-                )
+                    st.rerun()
 
-                st.session_state.assembly_verification = {
-                    "status": "PASSED" if passed else "FAILED",
-                    "ip": selected_ip,
-                    "expected_score": int(row["Risk Score"]),
-                    "assembly_score": int(asm_score),
-                    "expected_risk": row["Risk Level"],
-                    "assembly_risk": asm_risk
-                }
+                except Exception as error:
+                    st.error(
+                        f"8086 Assembly execution error: {error}"
+                    )
 
-                st.rerun()
+            verification = st.session_state.assembly_verification
 
-            if st.session_state.assembly_verification:
+            if verification and verification["ip"] == selected_ip:
 
-                if st.session_state.assembly_verification["status"] == "PASSED":
-                    st.success("PASSED — outputs match.")
+                st.divider()
+
+                if verification["status"] == "PASSED":
+                    st.success(
+                        "PASSED — Python and 8086 emulator outputs match."
+                    )
                 else:
-                    st.error("FAILED — outputs differ.")
+                    st.error(
+                        "FAILED — Python and 8086 emulator outputs do not match."
+                    )
+
+                col1, col2, col3 = st.columns(3)
+
+                with col1:
+                    show_metric(
+                        "PYTHON SCORE",
+                        verification["expected_score"],
+                        verification["expected_risk"]
+                    )
+
+                with col2:
+                    show_metric(
+                        "8086 SCORE",
+                        verification["assembly_score"],
+                        verification["assembly_risk"]
+                    )
+
+                with col3:
+                    show_metric(
+                        "FAILED ATTEMPTS",
+                        verification["attempts"],
+                        "Input to Assembly"
+                    )
+
+                st.caption(
+                    f"Execution engine: {verification['engine']}"
+                )
+
+        else:
+            st.info(
+                "No suspicious IP rows are available for Assembly verification."
+            )
 
     st.divider()
 

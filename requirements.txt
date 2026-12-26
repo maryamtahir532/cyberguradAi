@@ -1,7 +1,8 @@
-
 streamlit
 pandas
 numpy
 scikit-learn
 joblib
 reportlab
+unicorn==2.1.4
+keystone-engine
